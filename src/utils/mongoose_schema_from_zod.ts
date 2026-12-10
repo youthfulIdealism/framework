@@ -23,6 +23,14 @@ export const z_mongodb_id = z.custom<string>((val) => {
     "format": "string",
 }).meta({framework_override_type: 'mongodb_id'});
 
+export function z_readonly<T extends z.ZodType>(validator: T): T {
+    return validator.meta({framework_client_access: 'readonly'})
+}
+
+export function z_immutable<T extends z.ZodType>(validator: T): T {
+    return validator.meta({framework_client_access: 'immutable'})
+}
+
 export function mongoose_schema_from_zod<T>(schema_name: string, zod_definition: z.core.$ZodType, database: typeof mongoose = mongoose) {
     let mongoose_schema = schema_from_zod(zod_definition);
     return database.model<T>(schema_name, new Schema(mongoose_schema, {typeKey: 'mongoose_type', minimize: false}));
@@ -148,8 +156,7 @@ function build_object_fields(def: z.core.$ZodObjectDef, loop_detector: Map<any, 
                 throw new Error(`"${key}" is not a valid field name because it ends with "${forbidden_suffix}". Please check your validators and replace this key with something else.`)
             }
         }
-        //@ts-ignore
-        retval[key] = schema_entry_from_zod(value, loop_detector);
+        retval[key] = schema_entry_from_zod(value as z.ZodType, loop_detector);
     }
     return retval;
 }
@@ -161,8 +168,7 @@ function apply_auto_id_handling(retval: any): void {
 }
 
 function parse_array(def: z.core.$ZodArrayDef, loop_detector: Map<any, validator_group> ): any {
-    //@ts-ignore
-    let retval = { mongoose_type: [schema_entry_from_zod(def.element, loop_detector)] } as any;
+    let retval = { mongoose_type: [schema_entry_from_zod(def.element as z.ZodType, loop_detector)] } as any;
     retval.required = true;
     return retval;
 }
@@ -259,8 +265,7 @@ function parse_record(def: z.core.$ZodRecordDef, loop_detector: Map<any, validat
     if(!['string', 'enum'].includes(def.keyType._zod.def.type)) {
         throw new Error('mongoDB only supports maps where the key is a string.');
     }
-    //@ts-ignore
-    let retval = { mongoose_type: Schema.Types.Map, of: schema_entry_from_zod(def.valueType, loop_detector), required: true}
+    let retval = { mongoose_type: Schema.Types.Map, of: schema_entry_from_zod(def.valueType as z.ZodType, loop_detector), required: true}
     retval.required = true;
     return retval;
 }
@@ -288,15 +293,13 @@ function parse_date(def: z.core.$ZodDateDef): any {
 }
 
 function parse_default(def: z.core.$ZodDefaultDef, loop_detector: Map<any, validator_group> ): any {
-    //@ts-ignore
-    let type_definition = schema_entry_from_zod(def.innerType, loop_detector);
+    let type_definition = schema_entry_from_zod(def.innerType as z.ZodType, loop_detector);
     type_definition.default = def.defaultValue;
     return type_definition;
 }
 
 function parse_optional(def: z.core.$ZodOptionalDef, loop_detector: Map<any, validator_group> ): any {
-    //@ts-ignore
-    let type_definition = schema_entry_from_zod(def.innerType, loop_detector);
+    let type_definition = schema_entry_from_zod(def.innerType as z.ZodType, loop_detector);
     type_definition.required = false;
     return type_definition;
 }

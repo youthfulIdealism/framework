@@ -5,6 +5,7 @@ import { F_Security_Model } from "./F_Security_Models/F_Security_Model.js";
 import { query_validator_from_zod } from "./utils/query_validator_from_zod.js";
 import { array_children_from_zod } from "./utils/array_children_from_zod.js";
 import { complex_query_validator_from_zod } from "./utils/complex_query_validator_from_zod.js";
+import { find_client_access_warnings, omit_fields_by_client_access } from "./utils/omit_fields_by_client_access.js";
 
 export type CollectionType<Col extends F_Collection<string, Validator>, Validator extends z.ZodObject> = z.output<Col['validator']>;
 
@@ -75,6 +76,7 @@ export class F_Collection<Collection_ID extends string, ZodSchema extends z.ZodO
 
     array_children_map: Map<string, z.ZodType>;
     array_children_post_map: Map<string, z.ZodType>;
+    array_children_put_map: Map<string, z.ZodType>;
 
     access_layers: F_Layer<Collection_ID, ZodSchema>[];
     create_hooks: ((session: mongoose.mongo.ClientSession, created_document: z.output<ZodSchema>) => Promise<void>)[];
@@ -110,19 +112,28 @@ export class F_Collection<Collection_ID extends string, ZodSchema extends z.ZodO
             throw new Error(`_id must be a mongoDB ID. Use the z_mongodb_id special field.`)
         }
 
+        for(let warning of find_client_access_warnings(validator)){
+            console.warn(`Warning in collection ${collection_name}: ${warning}`);
+        }
+
         this.array_children_map = array_children_from_zod(validator);
 
         // TODO: find a more elegant way to do this so that the types don't have a cow
+        // readonly fields can never be set by the client; immutable fields can be set on creation but never updated.
+        let put_base = omit_fields_by_client_access(validator, ['readonly', 'immutable']);
+        let post_base = omit_fields_by_client_access(validator, ['readonly']);
         //@ts-ignore
-        this.put_validator = validator.partial();
+        this.put_validator = put_base.partial();
         // @ts-ignore
-        this.post_validator = Object.hasOwn(this.validator._zod.def.shape, '_id') ? validator.partial({ _id: true }) : validator;
+        this.post_validator = Object.hasOwn(post_base._zod.def.shape, '_id') ? post_base.partial({ _id: true }) : post_base;
 
         this.array_children_post_map = new Map<string, z.ZodType>();
+        this.array_children_put_map = new Map<string, z.ZodType>();
         Array.from(this.array_children_map.entries()).forEach((keyval: [string, z.ZodType]) => {
             let [key, value] = keyval;
             // @ts-ignore
-            this.array_children_post_map.set(key, value.partial({ _id: true }));
+            this.array_children_post_map.set(key, omit_fields_by_client_access(value, ['readonly']).partial({ _id: true }));
+            this.array_children_put_map.set(key, omit_fields_by_client_access(value, ['readonly', 'immutable']));
         })
 
         this.access_layers = [];

@@ -579,6 +579,7 @@ export function compile<Collection_ID extends string, ZodSchema extends z.ZodObj
         for(let [array_child_path, array_child_validator] of collection.array_children_map.entries()){
 
             let post_validator = collection.array_children_post_map.get(array_child_path);
+            let put_validator = collection.array_children_put_map.get(array_child_path);
 
             let array_child_post_path = [
                 api_prefix,
@@ -731,7 +732,7 @@ export function compile<Collection_ID extends string, ZodSchema extends z.ZodObj
 
                 let validated_request_body;
                 try {
-                    validated_request_body = await array_child_validator.parse(req.body);
+                    validated_request_body = await put_validator.parse(req.body);
                 } catch(err){
                     if(err instanceof z.ZodError){
                         res.status(400);

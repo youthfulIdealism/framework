@@ -21,6 +21,12 @@ export const z_mongodb_id = z.custom((val) => {
     "type": "string",
     "format": "string",
 }).meta({ framework_override_type: 'mongodb_id' });
+export function z_readonly(validator) {
+    return validator.meta({ framework_client_access: 'readonly' });
+}
+export function z_immutable(validator) {
+    return validator.meta({ framework_client_access: 'immutable' });
+}
 export function mongoose_schema_from_zod(schema_name, zod_definition, database = mongoose) {
     let mongoose_schema = schema_from_zod(zod_definition);
     return database.model(schema_name, new Schema(mongoose_schema, { typeKey: 'mongoose_type', minimize: false }));

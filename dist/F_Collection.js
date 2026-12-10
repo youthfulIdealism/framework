@@ -3,6 +3,7 @@ import mongoose from "mongoose";
 import { query_validator_from_zod } from "./utils/query_validator_from_zod.js";
 import { array_children_from_zod } from "./utils/array_children_from_zod.js";
 import { complex_query_validator_from_zod } from "./utils/complex_query_validator_from_zod.js";
+import { find_client_access_warnings, omit_fields_by_client_access } from "./utils/omit_fields_by_client_access.js";
 export class F_Collection {
     collection_id;
     collection_name_plural;
@@ -18,6 +19,7 @@ export class F_Collection {
     is_compiled;
     array_children_map;
     array_children_post_map;
+    array_children_put_map;
     access_layers;
     create_hooks;
     update_hooks;
@@ -47,13 +49,20 @@ export class F_Collection {
         if (this.validator._zod.def.shape._id.meta()?.framework_override_type !== 'mongodb_id') {
             throw new Error(`_id must be a mongoDB ID. Use the z_mongodb_id special field.`);
         }
+        for (let warning of find_client_access_warnings(validator)) {
+            console.warn(`Warning in collection ${collection_name}: ${warning}`);
+        }
         this.array_children_map = array_children_from_zod(validator);
-        this.put_validator = validator.partial();
-        this.post_validator = Object.hasOwn(this.validator._zod.def.shape, '_id') ? validator.partial({ _id: true }) : validator;
+        let put_base = omit_fields_by_client_access(validator, ['readonly', 'immutable']);
+        let post_base = omit_fields_by_client_access(validator, ['readonly']);
+        this.put_validator = put_base.partial();
+        this.post_validator = Object.hasOwn(post_base._zod.def.shape, '_id') ? post_base.partial({ _id: true }) : post_base;
         this.array_children_post_map = new Map();
+        this.array_children_put_map = new Map();
         Array.from(this.array_children_map.entries()).forEach((keyval) => {
             let [key, value] = keyval;
-            this.array_children_post_map.set(key, value.partial({ _id: true }));
+            this.array_children_post_map.set(key, omit_fields_by_client_access(value, ['readonly']).partial({ _id: true }));
+            this.array_children_put_map.set(key, omit_fields_by_client_access(value, ['readonly', 'immutable']));
         });
         this.access_layers = [];
         this.is_compiled = false;
