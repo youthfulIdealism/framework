@@ -1,6 +1,6 @@
 import { z } from "zod/v4"
 import { $ZodLooseShape } from "zod/v4/core";
-import { z_mongodb_id } from "./mongoose_schema_from_zod.js";
+import { geojson_latitude, geojson_longitude, z_mongodb_id } from "./mongoose_schema_from_zod.js";
 import { find_loops, validator_group } from './zod_loop_seperator.js'
 import escapeStringRegexp from "escape-string-regexp";
 
@@ -58,6 +58,8 @@ function parse_any(zod_definition: z.ZodTypeAny, prefix: string, loop_detector: 
 
             if(framework_override_type === 'mongodb_id'){
                 return parse_mongodb_id(prefix, mode);
+            } else if(framework_override_type === 'geojson'){
+                return parse_geojson(prefix, mode);
             } else {
                 throw new Error(`could not find custom parser for ${framework_override_type} in the magic value dictionary`)
             }
@@ -226,6 +228,30 @@ function parse_date(prefix: string, mode: Mode): type_filters {
     }];
 }
 
+
+// mongoDB's $near, in its GeoJSON form: documents sorted by distance from a point, nearest first,
+// optionally limited to a distance range in meters. mongoDB rejects a $near inside an $or, or more
+// than one $near in a query; F_Compile checks for both (see find_near_query_error).
+function parse_geojson(prefix: string, mode: Mode): type_filters {
+    return [
+        {
+            path: prefix,
+            filter: z.object({
+                $near: z.object({
+                    $geometry: z.object({
+                        type: z.literal('Point'),
+                        coordinates: z.tuple([geojson_longitude, geojson_latitude]),
+                    }).strict(),
+                    $maxDistance: z.number().nonnegative().optional(),
+                    $minDistance: z.number().nonnegative().optional(),
+                }).strict().refine(near => near.$maxDistance === undefined || near.$minDistance === undefined || near.$minDistance <= near.$maxDistance, {
+                    message: '$minDistance must not be greater than $maxDistance'
+                }),
+            }).strict().optional(),
+            sortable: false,
+        }
+    ];
+}
 
 function parse_mongodb_id(prefix: string, mode: Mode): type_filters {
     return [

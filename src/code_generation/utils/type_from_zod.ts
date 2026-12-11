@@ -2,6 +2,7 @@ import { z, ZodObject, ZodType } from "zod/v4"
 import mongoose, { Schema } from "mongoose";
 import { indent } from "./tab_indent.js";
 import { find_loops, validator_group } from '../../utils/zod_loop_seperator.js'
+import { geojson_typescript_type } from '../../utils/mongoose_schema_from_zod.js'
 
 export function type_from_zod(zod_definition: z.ZodType){
     let loops = find_loops(zod_definition as z.ZodType);
@@ -73,6 +74,8 @@ export function parse_zod(zod_definition: z.ZodType, indent_level: number, loop_
 
             if(framework_override_type === 'mongodb_id'){
                 result = ['string'];
+            } else if(framework_override_type === 'geojson'){
+                result = [`(${geojson_typescript_type})`];
             } else {
                 throw new Error(`could not find custom parser for ${framework_override_type} in the magic value dictionary`)
             }

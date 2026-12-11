@@ -17,7 +17,44 @@ export let complex_query_map = {
     '_in': '$in',
     '_search': (val: string) => {
         return { $regex: new RegExp(escapeStringRegexp(val)), $options: 'i' }
+    },
+    // the value is already in $near's format by the time it gets here (see parse_geojson in query_validator_from_zod.ts)
+    '_near': (val: any) => {
+        return { $near: val }
+    },
+}
+
+// mongoDB only accepts one $near per query, and won't accept a $near nested inside of an $or (or a
+// $nor/$not/$elemMatch, which the framework doesn't generate). Since the simple query and the advanced
+// query can each contain a $near, check the combined query so that the client gets a 400 instead of a
+// planner error from mongoDB.
+export function find_near_query_error(find: any): string | undefined {
+    let near_count = 0;
+    let near_inside_or = false;
+
+    let walk = (value: any, inside_or: boolean) => {
+        if(Array.isArray(value)){
+            for(let entry of value){ walk(entry, inside_or); }
+            return;
+        }
+        if(typeof value !== 'object' || value === null){ return; }
+        // don't walk into ObjectIds, Dates, RegExps, etc.
+        if(Object.getPrototypeOf(value) !== Object.prototype){ return; }
+
+        for(let [key, child] of Object.entries(value)){
+            if(key === '$near'){
+                near_count++;
+                if(inside_or){ near_inside_or = true; }
+                continue;
+            }
+            walk(child, inside_or || key === '$or');
+        }
     }
+    walk(find, false);
+
+    if(near_count > 1){ return 'only one _near / $near filter can be used per query.'; }
+    if(near_inside_or){ return '$near cannot be used inside of an $or.'; }
+    return undefined;
 }
 
 export let query_meta_map = {

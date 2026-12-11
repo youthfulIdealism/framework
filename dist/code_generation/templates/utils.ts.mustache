@@ -1,6 +1,6 @@
 // this is copied directly to ./utils/utils.ts
 
-export function encode_search_params(params: {[key: string]: string | number | boolean | string[] | Date}): {[key: string]: string | number | boolean }{
+export function encode_search_params(params: {[key: string]: string | number | boolean | string[] | Date | object}): {[key: string]: string | number | boolean }{
     let retval: {[key: string]: string | number | boolean } = {}
     for(let [key, value] of Object.entries(params)){
         if(key === 'advanced_query') { retval[key] = JSON.stringify(value); continue; }
@@ -8,6 +8,9 @@ export function encode_search_params(params: {[key: string]: string | number | b
             retval[key] = value.join(',')
         } else if(value instanceof Date){
             retval[key] = value.toISOString();
+        } else if(typeof value === 'object'){
+            // object-valued filters (e.g. a geojson field's `_near`) are sent as JSON
+            retval[key] = JSON.stringify(value);
         } else {
             retval[key] = value;
         }

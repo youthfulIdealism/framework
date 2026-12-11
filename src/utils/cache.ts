@@ -33,11 +33,13 @@ export class Cache<T> {
         // TODO: should I also give the cache a maximum size? It'd be cool if it had the ability to max out
         // at a certain number of elements and reacted by throwing away the oldest ones. Definitely a premature
         // optimization, though.
+        // the timer is unref'd so that a pending expiry never keeps the process alive (for example, after
+        // a server shuts down, or at the end of a test run).
         if(this.base_cache.has(key)){
             this.timeout_map.set(key, setTimeout(() => {
                 this.base_cache.delete(key);
                 this.timeout_map.delete(key);
-            }, this.duration));
+            }, this.duration).unref());
         }
     }
 

@@ -1,7 +1,7 @@
 import { z } from "zod/v4"
 import { $ZodLooseShape } from "zod/v4/core";
 import { Types } from "mongoose";
-import { z_mongodb_id } from "./mongoose_schema_from_zod.js";
+import { geojson_latitude, geojson_longitude, z_mongodb_id } from "./mongoose_schema_from_zod.js";
 import { find_loops, validator_group } from './zod_loop_seperator.js'
 
 type type_filter = {
@@ -60,6 +60,8 @@ function parse_any(zod_definition: z.ZodTypeAny, prefix: string, loop_detector: 
 
             if(framework_override_type === 'mongodb_id'){
                 return parse_mongodb_id(prefix, mode);
+            } else if(framework_override_type === 'geojson'){
+                return parse_geojson(prefix, mode);
             } else {
                 throw new Error(`could not find custom parser for ${framework_override_type} in the magic value dictionary`)
             }
@@ -383,6 +385,52 @@ function parse_mongodb_id(prefix: string, mode: Mode): type_filters {
         {
             path: prefix + '_in',
             filter: array_parser.optional(),
+            sortable: false,
+        },
+    ];
+}
+
+// the `${field}_near` filter: documents sorted by distance from a point, nearest first, optionally
+// limited to a distance range in meters. Clients send it as an object (JSON-encoded in the query string
+// by the generated client library's encode_search_params), and the server converts it into the
+// argument to mongoDB's $near operator (see complex_query_map in query_object_to_mongodb_query.ts).
+const geojson_near_validator = z.object({
+    longitude: geojson_longitude,
+    latitude: geojson_latitude,
+    max_distance: z.number().nonnegative().optional(),
+    min_distance: z.number().nonnegative().optional(),
+}).strict().refine(near => near.max_distance === undefined || near.min_distance === undefined || near.min_distance <= near.max_distance, {
+    message: 'min_distance must not be greater than max_distance'
+});
+
+function parse_geojson(prefix: string, mode: Mode): type_filters {
+    let exists_parser = mode === 'client' ? z.boolean() : z.stringbool();
+    let near_parser = mode === 'client'
+        ? geojson_near_validator
+        : z.string().transform((val, ctx) => {
+            try {
+                return JSON.parse(val) as unknown;
+            } catch(err) {
+                ctx.issues.push({ code: 'custom', message: `${prefix.slice(1)}_near must be a JSON object`, input: val });
+                return z.NEVER;
+            }
+        }).pipe(geojson_near_validator).transform(near => {
+            let retval = { $geometry: { type: 'Point', coordinates: [near.longitude, near.latitude] } } as any;
+            if(near.max_distance !== undefined){ retval.$maxDistance = near.max_distance; }
+            if(near.min_distance !== undefined){ retval.$minDistance = near.min_distance; }
+            return retval;
+        });
+
+    // geojson fields can't be sorted on, so none of these filters are sortable.
+    return [
+        {
+            path: prefix + '_exists',
+            filter: exists_parser.optional(),
+            sortable: false,
+        },
+        {
+            path: prefix + '_near',
+            filter: near_parser.optional(),
             sortable: false,
         },
     ];

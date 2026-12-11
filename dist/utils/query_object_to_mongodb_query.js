@@ -9,8 +9,47 @@ export let complex_query_map = {
     '_in': '$in',
     '_search': (val) => {
         return { $regex: new RegExp(escapeStringRegexp(val)), $options: 'i' };
-    }
+    },
+    '_near': (val) => {
+        return { $near: val };
+    },
 };
+export function find_near_query_error(find) {
+    let near_count = 0;
+    let near_inside_or = false;
+    let walk = (value, inside_or) => {
+        if (Array.isArray(value)) {
+            for (let entry of value) {
+                walk(entry, inside_or);
+            }
+            return;
+        }
+        if (typeof value !== 'object' || value === null) {
+            return;
+        }
+        if (Object.getPrototypeOf(value) !== Object.prototype) {
+            return;
+        }
+        for (let [key, child] of Object.entries(value)) {
+            if (key === '$near') {
+                near_count++;
+                if (inside_or) {
+                    near_inside_or = true;
+                }
+                continue;
+            }
+            walk(child, inside_or || key === '$or');
+        }
+    };
+    walk(find, false);
+    if (near_count > 1) {
+        return 'only one _near / $near filter can be used per query.';
+    }
+    if (near_inside_or) {
+        return '$near cannot be used inside of an $or.';
+    }
+    return undefined;
+}
 export let query_meta_map = {
     'limit': true,
     'cursor': true,

@@ -21,6 +21,51 @@ export const z_mongodb_id = z.custom((val) => {
     "type": "string",
     "format": "string",
 }).meta({ framework_override_type: 'mongodb_id' });
+export const geojson_longitude = z.number().min(-180).max(180);
+export const geojson_latitude = z.number().min(-90).max(90);
+const geojson_position = z.tuple([geojson_longitude, geojson_latitude, z.number().optional()]);
+const geojson_linear_ring = z.array(geojson_position).min(4).refine(ring => {
+    let first = ring[0];
+    let last = ring[ring.length - 1];
+    return first[0] === last[0] && first[1] === last[1];
+}, { message: 'GeoJSON linear rings must be closed (the first and last positions must be the same)' });
+const geojson_point = z.object({ type: z.literal('Point'), coordinates: geojson_position });
+const geojson_multi_point = z.object({ type: z.literal('MultiPoint'), coordinates: z.array(geojson_position) });
+const geojson_line_string = z.object({ type: z.literal('LineString'), coordinates: z.array(geojson_position).min(2) });
+const geojson_multi_line_string = z.object({ type: z.literal('MultiLineString'), coordinates: z.array(z.array(geojson_position).min(2)) });
+const geojson_polygon = z.object({ type: z.literal('Polygon'), coordinates: z.array(geojson_linear_ring).min(1) });
+const geojson_multi_polygon = z.object({ type: z.literal('MultiPolygon'), coordinates: z.array(z.array(geojson_linear_ring).min(1)) });
+const geojson_single_geometry = z.discriminatedUnion('type', [
+    geojson_point,
+    geojson_multi_point,
+    geojson_line_string,
+    geojson_multi_line_string,
+    geojson_polygon,
+    geojson_multi_polygon,
+]);
+const geojson_geometry_collection = z.object({ type: z.literal('GeometryCollection'), geometries: z.array(geojson_single_geometry) });
+const underlying_geojson_validator = z.discriminatedUnion('type', [
+    ...geojson_single_geometry.options,
+    geojson_geometry_collection,
+]);
+export const geojson_typescript_type = [
+    `{ "type": "Point", "coordinates": [number, number, number?] }`,
+    `{ "type": "MultiPoint", "coordinates": [number, number, number?][] }`,
+    `{ "type": "LineString", "coordinates": [number, number, number?][] }`,
+    `{ "type": "MultiLineString", "coordinates": [number, number, number?][][] }`,
+    `{ "type": "Polygon", "coordinates": [number, number, number?][][] }`,
+    `{ "type": "MultiPolygon", "coordinates": [number, number, number?][][][] }`,
+].map((geometry, index, geometries) => index === geometries.length - 1
+    ? `${geometry} | { "type": "GeometryCollection", "geometries": (${geometries.join(' | ')})[] }`
+    : geometry).join(' | ');
+export const z_geojson = z.custom((val) => {
+    if (!val) {
+        return false;
+    }
+    return underlying_geojson_validator.safeParse(val).success;
+}).meta({
+    "type": "object",
+}).meta({ framework_override_type: 'geojson' });
 export function z_readonly(validator) {
     return validator.meta({ framework_client_access: 'readonly' });
 }
@@ -105,6 +150,9 @@ export function schema_entry_from_zod(zod_definition, loop_detector) {
             let { framework_override_type } = zod_definition.meta();
             if (framework_override_type === 'mongodb_id') {
                 result = parse_mongodb_id(zod_definition._zod.def, zod_definition.meta());
+            }
+            else if (framework_override_type === 'geojson') {
+                result = parse_geojson(zod_definition._zod.def);
             }
             else {
                 throw new Error(`could not find custom parser for ${framework_override_type} in the magic value dictionary`);
@@ -243,6 +291,9 @@ function parse_optional(def, loop_detector) {
 }
 function parse_mongodb_id(def, meta) {
     return { mongoose_type: Schema.Types.ObjectId, required: !(meta.optional || meta.nullable) };
+}
+function parse_geojson(def) {
+    return { mongoose_type: Schema.Types.Mixed, index: '2dsphere', required: true };
 }
 function values_deep_equal(a, b) {
     if (a === b) {

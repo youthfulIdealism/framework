@@ -31,6 +31,8 @@ function parse_any(zod_definition: z.ZodType, loop_detector: Set<any> = new Set(
 
             if(framework_override_type === 'mongodb_id'){
                 return 'mongodb_id';
+            } else if(framework_override_type === 'geojson'){
+                return 'geojson';
             } else {
                 throw new Error(`could not find custom parser for ${framework_override_type} in the magic value dictionary`)
             }

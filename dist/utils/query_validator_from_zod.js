@@ -1,6 +1,6 @@
 import { z } from "zod/v4";
 import { Types } from "mongoose";
-import { z_mongodb_id } from "./mongoose_schema_from_zod.js";
+import { geojson_latitude, geojson_longitude, z_mongodb_id } from "./mongoose_schema_from_zod.js";
 import { find_loops } from './zod_loop_seperator.js';
 export function query_validator_from_zod(zod_definition, mode = 'server') {
     let loops = find_loops(zod_definition);
@@ -44,6 +44,9 @@ function parse_any(zod_definition, prefix, loop_detector, mode = 'server') {
             let { framework_override_type } = zod_definition.meta();
             if (framework_override_type === 'mongodb_id') {
                 return parse_mongodb_id(prefix, mode);
+            }
+            else if (framework_override_type === 'geojson') {
+                return parse_geojson(prefix, mode);
             }
             else {
                 throw new Error(`could not find custom parser for ${framework_override_type} in the magic value dictionary`);
@@ -324,6 +327,49 @@ function parse_mongodb_id(prefix, mode) {
         {
             path: prefix + '_in',
             filter: array_parser.optional(),
+            sortable: false,
+        },
+    ];
+}
+const geojson_near_validator = z.object({
+    longitude: geojson_longitude,
+    latitude: geojson_latitude,
+    max_distance: z.number().nonnegative().optional(),
+    min_distance: z.number().nonnegative().optional(),
+}).strict().refine(near => near.max_distance === undefined || near.min_distance === undefined || near.min_distance <= near.max_distance, {
+    message: 'min_distance must not be greater than max_distance'
+});
+function parse_geojson(prefix, mode) {
+    let exists_parser = mode === 'client' ? z.boolean() : z.stringbool();
+    let near_parser = mode === 'client'
+        ? geojson_near_validator
+        : z.string().transform((val, ctx) => {
+            try {
+                return JSON.parse(val);
+            }
+            catch (err) {
+                ctx.issues.push({ code: 'custom', message: `${prefix.slice(1)}_near must be a JSON object`, input: val });
+                return z.NEVER;
+            }
+        }).pipe(geojson_near_validator).transform(near => {
+            let retval = { $geometry: { type: 'Point', coordinates: [near.longitude, near.latitude] } };
+            if (near.max_distance !== undefined) {
+                retval.$maxDistance = near.max_distance;
+            }
+            if (near.min_distance !== undefined) {
+                retval.$minDistance = near.min_distance;
+            }
+            return retval;
+        });
+    return [
+        {
+            path: prefix + '_exists',
+            filter: exists_parser.optional(),
+            sortable: false,
+        },
+        {
+            path: prefix + '_near',
+            filter: near_parser.optional(),
             sortable: false,
         },
     ];

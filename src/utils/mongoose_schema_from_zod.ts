@@ -23,6 +23,60 @@ export const z_mongodb_id = z.custom<string>((val) => {
     "format": "string",
 }).meta({framework_override_type: 'mongodb_id'});
 
+// GeoJSON geometry objects, as supported by mongoDB's 2dsphere indexes and geospatial queries
+// (https://www.mongodb.com/docs/manual/reference/geojson/). Positions are [longitude, latitude],
+// with an optional altitude that mongoDB ignores.
+export const geojson_longitude = z.number().min(-180).max(180);
+export const geojson_latitude = z.number().min(-90).max(90);
+const geojson_position = z.tuple([geojson_longitude, geojson_latitude, z.number().optional()]);
+const geojson_linear_ring = z.array(geojson_position).min(4).refine(ring => {
+    let first = ring[0];
+    let last = ring[ring.length - 1];
+    return first[0] === last[0] && first[1] === last[1];
+}, { message: 'GeoJSON linear rings must be closed (the first and last positions must be the same)' });
+const geojson_point = z.object({ type: z.literal('Point'), coordinates: geojson_position });
+const geojson_multi_point = z.object({ type: z.literal('MultiPoint'), coordinates: z.array(geojson_position) });
+const geojson_line_string = z.object({ type: z.literal('LineString'), coordinates: z.array(geojson_position).min(2) });
+const geojson_multi_line_string = z.object({ type: z.literal('MultiLineString'), coordinates: z.array(z.array(geojson_position).min(2)) });
+const geojson_polygon = z.object({ type: z.literal('Polygon'), coordinates: z.array(geojson_linear_ring).min(1) });
+const geojson_multi_polygon = z.object({ type: z.literal('MultiPolygon'), coordinates: z.array(z.array(geojson_linear_ring).min(1)) });
+const geojson_single_geometry = z.discriminatedUnion('type', [
+    geojson_point,
+    geojson_multi_point,
+    geojson_line_string,
+    geojson_multi_line_string,
+    geojson_polygon,
+    geojson_multi_polygon,
+]);
+// nested GeometryCollections are discouraged by the GeoJSON spec (RFC 7946 3.1.8), so they aren't allowed here.
+const geojson_geometry_collection = z.object({ type: z.literal('GeometryCollection'), geometries: z.array(geojson_single_geometry) });
+const underlying_geojson_validator = z.discriminatedUnion('type', [
+    ...geojson_single_geometry.options,
+    geojson_geometry_collection,
+]);
+
+export type GeoJSON_Geometry = z.infer<typeof underlying_geojson_validator>;
+
+// the TypeScript type emitted for z_geojson fields by the client library generator
+export const geojson_typescript_type = [
+    `{ "type": "Point", "coordinates": [number, number, number?] }`,
+    `{ "type": "MultiPoint", "coordinates": [number, number, number?][] }`,
+    `{ "type": "LineString", "coordinates": [number, number, number?][] }`,
+    `{ "type": "MultiLineString", "coordinates": [number, number, number?][][] }`,
+    `{ "type": "Polygon", "coordinates": [number, number, number?][][] }`,
+    `{ "type": "MultiPolygon", "coordinates": [number, number, number?][][][] }`,
+].map((geometry, index, geometries) => index === geometries.length - 1
+    ? `${geometry} | { "type": "GeometryCollection", "geometries": (${geometries.join(' | ')})[] }`
+    : geometry
+).join(' | ');
+
+export const z_geojson = z.custom<GeoJSON_Geometry>((val) => {
+    if(!val){ return false; }
+    return underlying_geojson_validator.safeParse(val).success;
+}).meta({
+    "type": "object",
+}).meta({framework_override_type: 'geojson'});
+
 export function z_readonly<T extends z.ZodType>(validator: T): T {
     return validator.meta({framework_client_access: 'readonly'})
 }
@@ -116,6 +170,8 @@ export function schema_entry_from_zod(zod_definition: z.ZodType, loop_detector: 
 
             if(framework_override_type === 'mongodb_id'){
                 result = parse_mongodb_id(zod_definition._zod.def as z.core.$ZodCustomDef, zod_definition.meta() as {framework_override_type: 'mongodb_id'})
+            } else if(framework_override_type === 'geojson'){
+                result = parse_geojson(zod_definition._zod.def as z.core.$ZodCustomDef);
             } else {
                 throw new Error(`could not find custom parser for ${framework_override_type} in the magic value dictionary`)
             }
@@ -306,6 +362,15 @@ function parse_optional(def: z.core.$ZodOptionalDef, loop_detector: Map<any, val
 
 function parse_mongodb_id(def: z.core.$ZodCustomDef, meta: { framework_override_type: 'mongodb_id', optional?: boolean, nullable?: boolean}): any {
     return { mongoose_type: Schema.Types.ObjectId, required: !(meta.optional || meta.nullable) };
+}
+
+// GeoJSON is stored as Mixed: its coordinates nest to different depths depending on the geometry type,
+// and Mixed stores the object as-is (including its "type" key) without any casting. Validation is
+// handled by z_geojson itself. The 2dsphere index is required for $near queries (see
+// query_validator_from_zod and complex_query_validator_from_zod); 2dsphere indexes are sparse, so
+// documents where the field is missing or null are still allowed.
+function parse_geojson(def: z.core.$ZodCustomDef): any {
+    return { mongoose_type: Schema.Types.Mixed, index: '2dsphere', required: true };
 }
 
 function values_deep_equal(a: any, b: any): boolean {

@@ -11,7 +11,11 @@ export declare let complex_query_map: {
         $regex: RegExp;
         $options: string;
     };
+    _near: (val: any) => {
+        $near: any;
+    };
 };
+export declare function find_near_query_error(find: any): string | undefined;
 export declare let query_meta_map: {
     limit: boolean;
     cursor: boolean;

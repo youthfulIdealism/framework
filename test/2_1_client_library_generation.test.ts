@@ -146,9 +146,11 @@ describe('Client Library Generation: Library Generation', function () {
         await new Promise((resolve, rej) => {
             exec('npm install', { cwd: './test/tmp/' }, (err, stdout, stderr) => {
                 if (err) {
-                    // node couldn't execute the command
+                    // node couldn't execute the command. Reject rather than throw: a throw inside
+                    // this callback is an uncaught exception that leaves the hook hanging.
                     console.error(err)
-                    throw err;
+                    console.error(stdout)
+                    return rej(err);
                 }
 
                 console.error(stderr)
@@ -159,9 +161,11 @@ describe('Client Library Generation: Library Generation', function () {
         await new Promise((resolve, rej) => {
             exec('npm run-script build', { cwd: './test/tmp/' }, (err, stdout, stderr) => {
                 if (err) {
-                    // node couldn't execute the command
+                    // node couldn't execute the command. Reject rather than throw (see above).
+                    // tsc reports its compile errors on stdout.
                     console.error(err)
-                    throw err;
+                    console.error(stdout)
+                    return rej(err);
                 }
 
                 console.error(stderr)
@@ -174,10 +178,18 @@ describe('Client Library Generation: Library Generation', function () {
     })
 
     after(async function (){
-        await new Promise<void>((resolve, reject) => server.close(err => err ? reject(err) : resolve()));
-        mongoose.connection.modelNames().forEach(ele => mongoose.connection.deleteModel(ele));
-        db_connection.modelNames().forEach(ele => db_connection.deleteModel(ele));
-        await db_connection.disconnect()
+        // the before hook may have failed partway through, so anything it set up may be missing. Always
+        // disconnect from the database even if closing the server fails: an open connection keeps
+        // mocha from exiting.
+        try {
+            if(server){ await new Promise<void>((resolve, reject) => server.close(err => err ? reject(err) : resolve())); }
+        } finally {
+            mongoose.connection.modelNames().forEach(ele => mongoose.connection.deleteModel(ele));
+            if(db_connection){
+                db_connection.modelNames().forEach(ele => db_connection.deleteModel(ele));
+                await db_connection.disconnect();
+            }
+        }
     });
 
     beforeEach(async function(){

@@ -25,7 +25,7 @@ export class Cache {
             this.timeout_map.set(key, setTimeout(() => {
                 this.base_cache.delete(key);
                 this.timeout_map.delete(key);
-            }, this.duration));
+            }, this.duration).unref());
         }
     }
     delete(key) {

@@ -4,7 +4,7 @@ import { isValidObjectId, ObjectId } from "mongoose";
 
 import { F_Collection } from "./F_Collection.js";
 import { F_Security_Model, Authenticated_Request } from "./F_Security_Models/F_Security_Model.js";
-import { convert_null, query_object_to_mongodb_limits, query_object_to_mongodb_query } from "./utils/query_object_to_mongodb_query.js";
+import { convert_null, find_near_query_error, query_object_to_mongodb_limits, query_object_to_mongodb_query } from "./utils/query_object_to_mongodb_query.js";
 import { F_Collection_Registry } from "./F_Collection_Registry.js";
 import { detect_malicious_keys } from "./utils/malicious_keys.js";
 import { penetrate_nullable_optional } from "./utils/array_children_from_zod.js";
@@ -253,7 +253,14 @@ export function compile<Collection_ID extends string, ZodSchema extends z.ZodObj
                 }
                 find = { $and: [find, advanced_query]}
             }
-            
+
+            let near_query_error = find_near_query_error(find);
+            if(near_query_error){
+                res.status(400);
+                res.json({ error: near_query_error });
+                return;
+            }
+
            
             let documents;
             try {
